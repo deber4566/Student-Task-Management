@@ -173,16 +173,26 @@ app.post('/api/login', async (req, res) => {
         });
       }
 
-      req.session.userID = user.id;
+      req.session.userId = user.id;
 
-      // Return safe user details only (never password or password_hash)
-      return res.status(200).json({
-        message: 'Login successful.',
-        user: {
-          id: user.id,
-          name: user.name,
-          email: user.email
+      // Save the session before sending the login response
+      req.session.save((saveErr) => {
+        if (saveErr) {
+          console.error('Error saving session:', saveErr);
+          return res.status(500).json({
+            message: 'Could not save session. Please try again later.'
+          });
         }
+
+        // Return safe user details only (never password or password_hash)
+        return res.status(200).json({
+          message: 'Login successful.',
+          user: {
+            id: user.id,
+            name: user.name,
+            email: user.email
+          }
+        });
       });
     });
   } catch (error) {
@@ -191,6 +201,82 @@ app.post('/api/login', async (req, res) => {
       message: 'Internal server error. Please try again later.'
     });
   }
+});
+
+// Get current logged-in user route
+app.get('/api/me', (req, res) => {
+  try {
+    // Check whether a logged-in user ID exists in the session
+    if (!req.session.userId) {
+      return res.status(401).json({
+        message: 'Not authenticated. Please log in.'
+      });
+    }
+
+    // Look up the user by ID with a parameterized query (never select password_hash)
+    const user = db
+      .prepare('SELECT id, name, email FROM Users WHERE id = ?')
+      .get(req.session.userId);
+
+    // If the user no longer exists in the database, destroy the invalid session
+    if (!user) {
+      return req.session.destroy((destroyErr) => {
+        if (destroyErr) {
+          console.error('Error destroying invalid session:', destroyErr);
+        }
+
+        res.clearCookie('connect.sid', {
+          path: '/',
+          httpOnly: true,
+          sameSite: 'lax',
+          secure: false
+        });
+
+        return res.status(401).json({
+          message: 'Session is no longer valid. Please log in again.'
+        });
+      });
+    }
+
+    // Return the current user's safe details
+    return res.status(200).json({
+      user: {
+        id: user.id,
+        name: user.name,
+        email: user.email
+      }
+    });
+  } catch (error) {
+    console.error('Error fetching current user:', error);
+    return res.status(500).json({
+      message: 'Internal server error. Please try again later.'
+    });
+  }
+});
+
+// User logout route
+app.post('/api/logout', (req, res) => {
+  // Destroy the current session on the server
+  req.session.destroy((err) => {
+    if (err) {
+      console.error('Error destroying session:', err);
+      return res.status(500).json({
+        message: 'Could not log out. Please try again later.'
+      });
+    }
+
+    // Clear the session cookie using the default cookie name and matching options
+    res.clearCookie('connect.sid', {
+      path: '/',
+      httpOnly: true,
+      sameSite: 'lax',
+      secure: false
+    });
+
+    return res.status(200).json({
+      message: 'Logout successful.'
+    });
+  });
 });
 
 // Start the Express server
