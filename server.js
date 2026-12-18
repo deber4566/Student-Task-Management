@@ -3,6 +3,7 @@ require('dotenv').config();
 const express = require('express');
 const cors = require('cors');
 const session = require('express-session');
+const bcrypt = require('bcryptjs');
 const db = require('./db');
 
 const app = express();
@@ -42,6 +43,84 @@ app.get('/api/health', (req, res) => {
     status: 'ok',
     message: 'Student Task Manager backend server is running.'
   });
+});
+
+// User registration route
+app.post('/api/register', async (req, res) => {
+  try {
+    const { name, email, password } = req.body || {};
+
+    // Check that all required fields are provided as strings
+    if (
+      typeof name !== 'string' ||
+      typeof email !== 'string' ||
+      typeof password !== 'string'
+    ) {
+      return res.status(400).json({
+        message: 'Name, email, and password are required.'
+      });
+    }
+
+    // Remove extra spaces and normalize email to lowercase
+    const trimmedName = name.trim();
+    const cleanEmail = email.trim().toLowerCase();
+
+    if (!trimmedName || !cleanEmail || !password) {
+      return res.status(400).json({
+        message: 'Name, email, and password are required.'
+      });
+    }
+
+    // Validate email format
+    const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+    if (!emailPattern.test(cleanEmail)) {
+      return res.status(400).json({
+        message: 'Please provide a valid email address.'
+      });
+    }
+
+    // Require a password of at least 8 characters
+    if (password.length < 8) {
+      return res.status(400).json({
+        message: 'Password must be at least 8 characters long.'
+      });
+    }
+
+    // Check if the email is already registered (better-sqlite3 is synchronous)
+    const existingUser = db
+      .prepare('SELECT id FROM Users WHERE email = ?')
+      .get(cleanEmail);
+
+    if (existingUser) {
+      return res.status(409).json({
+        message: 'An account with this email already exists.'
+      });
+    }
+
+    // Hash the password using bcryptjs (async/await)
+    const passwordHash = await bcrypt.hash(password, 10);
+
+    // Insert the new user with a parameterized SQL query
+    const insertUser = db.prepare(
+      'INSERT INTO Users (name, email, password_hash) VALUES (?, ?, ?)'
+    );
+    const result = insertUser.run(trimmedName, cleanEmail, passwordHash);
+
+    // Return success without exposing the password or password_hash
+    return res.status(201).json({
+      message: 'User registered successfully.',
+      user: {
+        id: result.lastInsertRowid,
+        name: trimmedName,
+        email: cleanEmail
+      }
+    });
+  } catch (error) {
+    console.error('Error registering user:', error);
+    return res.status(500).json({
+      message: 'Internal server error. Please try again later.'
+    });
+  }
 });
 
 // Start the Express server
