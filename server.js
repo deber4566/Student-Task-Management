@@ -123,6 +123,76 @@ app.post('/api/register', async (req, res) => {
   }
 });
 
+// User login route
+app.post('/api/login', async (req, res) => {
+  try {
+    const { email, password } = req.body || {};
+
+    // Check that email and password are provided and are strings
+    if (typeof email !== 'string' || typeof password !== 'string') {
+      return res.status(400).json({
+        message: 'Email and password are required.'
+      });
+    }
+
+    // Remove extra spaces from email and convert to lowercase
+    const cleanEmail = email.trim().toLowerCase();
+
+    if (!cleanEmail || !password) {
+      return res.status(400).json({
+        message: 'Email and password are required.'
+      });
+    }
+
+    // Find the user in the Users table using a parameterized SQL query (synchronous)
+    const user = db
+      .prepare('SELECT id, name, email, password_hash FROM Users WHERE email = ?')
+      .get(cleanEmail);
+
+    if (!user) {
+      return res.status(401).json({
+        message: 'Invalid email or password.'
+      });
+    }
+
+    // Compare the entered password with the stored password hash
+    const isPasswordValid = await bcrypt.compare(password, user.password_hash);
+
+    if (!isPasswordValid) {
+      return res.status(401).json({
+        message: 'Invalid email or password.'
+      });
+    }
+
+    // Regenerate the session before storing the logged-in user's ID
+    req.session.regenerate((err) => {
+      if (err) {
+        console.error('Error regenerating session:', err);
+        return res.status(500).json({
+          message: 'Could not create session. Please try again later.'
+        });
+      }
+
+      req.session.userID = user.id;
+
+      // Return safe user details only (never password or password_hash)
+      return res.status(200).json({
+        message: 'Login successful.',
+        user: {
+          id: user.id,
+          name: user.name,
+          email: user.email
+        }
+      });
+    });
+  } catch (error) {
+    console.error('Error logging in user:', error);
+    return res.status(500).json({
+      message: 'Internal server error. Please try again later.'
+    });
+  }
+});
+
 // Start the Express server
 app.listen(PORT, () => {
   console.log(`Server is running at http://localhost:${PORT}`);
